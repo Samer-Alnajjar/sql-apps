@@ -22,37 +22,93 @@ router.get("/detail", (_, res) =>
  */
 
 // connect to postgres
+const pg = require("pg");
+const pool = new pg.Pool({
+  user: "postgres",
+  host: "localhost",
+  database: "recipeguru",
+  password: process.env.PGPASSWORD || "lol",
+  port: 5432,
+});
 
 router.get("/search", async function (req, res) {
   console.log("search recipes");
 
-  // return recipe_id, title, and the first photo as url
-  //
-  // for recipes without photos, return url as default.jpg
+  try {
+    // one row per recipe, with its first photo (or default.jpg if it has none)
+    const { rows } = await pool.query(`
+      SELECT DISTINCT ON (r.recipe_id)
+        r.recipe_id,
+        r.title,
+        COALESCE(rp.url, 'default.jpg') AS url
+      FROM recipes r
+      LEFT JOIN recipes_photos rp
+        ON r.recipe_id = rp.recipe_id
+      ORDER BY r.recipe_id, rp.photo_id;
+    `);
 
-  res.status(501).json({ status: "not implemented", rows: [] });
+    res.status(200).json({ rows });
+  } catch (error) {
+    console.error("Search recipes failed", error);
+    res.status(500).json({ status: "error", rows: [] });
+  }
 });
 
 router.get("/get", async (req, res) => {
-  const recipeId = req.query.id ? +req.query.id : 1;
+  const recipeId = req.query.id ? Number(req.query.id) : 1;
   console.log("recipe get", recipeId);
 
-  // return all ingredient rows as ingredients
-  //    name the ingredient image `ingredient_image`
-  //    name the ingredient type `ingredient_type`
-  //    name the ingredient title `ingredient_title`
-  //
-  //
-  // return all photo rows as photos
-  //    return the title, body, and url (named the same)
-  //
-  //
-  // return the title as title
-  // return the body as body
-  // if no row[0] has no photo, return it as default.jpg
+  if (!Number.isInteger(recipeId)) {
+    return res.status(400).json({ status: "invalid recipe id" });
+  }
 
-  res.status(501).json({ status: "not implemented" });
+  try {
+    const [{ rows: ingredients }, { rows: photos }] = await Promise.all([
+      pool.query(
+        `
+        SELECT
+          i.image AS ingredient_image,
+          i.type AS ingredient_type,
+          i.title AS ingredient_title
+        FROM recipe_ingredients ri
+        INNER JOIN ingredients i
+          ON i.id = ri.ingredient_id
+        WHERE ri.recipe_id = $1;
+      `,
+        [recipeId]
+      ),
+      pool.query(
+        `
+        SELECT
+          r.title,
+          r.body,
+          COALESCE(rp.url, 'default.jpg') AS url
+        FROM recipes r
+        LEFT JOIN recipes_photos rp
+          ON r.recipe_id = rp.recipe_id
+        WHERE r.recipe_id = $1
+        ORDER BY rp.photo_id;
+      `,
+        [recipeId]
+      ),
+    ]);
+
+    if (photos.length === 0) {
+      return res.status(404).json({ status: "recipe not found" });
+    }
+
+    res.status(200).json({
+      ingredients,
+      photos: photos.map((photo) => photo.url),
+      title: photos[0].title,
+      body: photos[0].body,
+    });
+  } catch (error) {
+    console.error("Get recipe failed", error);
+    res.status(500).json({ status: "error" });
+  }
 });
+
 /**
  * Student code ends here
  */
